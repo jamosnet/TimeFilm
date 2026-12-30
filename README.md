@@ -6,7 +6,7 @@
 
 **视频**（193 张照片 → 6.4 秒，旋转 90° + 裁剪 + 时间戳 + 水印）：
 
-![延时视频预览](https://github.com/user-attachments/assets/77653f0a-053a-493f-bdb9-12d7720efa52)
+https://github.com/user-attachments/assets/77653f0a-053a-493f-bdb9-12d7720efa52
 
 **效果帧**（样本视频抽帧）：
 
