@@ -9,7 +9,9 @@ on:
 jobs:
   build:
     name: Build win64
-    runs-on: windows-latest
+    # windows-latest(2025) 池子最挤，用 2022 镜像排队通常更宽裕；
+    # 2019 已退役，2022 是可用的最低版本
+    runs-on: windows-2022
     permissions:
       contents: write   # 允许创建 Release 并上传产物
 
