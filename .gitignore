@@ -1,0 +1,16 @@
+# 虚拟环境与编译产物不入库
+venv/
+build/
+__pycache__/
+
+# 运行日志与测试输出
+*.log
+*.mp4
+nuitka-crash-report.xml
+
+# 素材照片目录（按日期命名的文件夹）
+2026-*/
+
+# 截图等临时图片，仅保留图标
+*.png
+!icon.png
