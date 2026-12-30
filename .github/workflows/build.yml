@@ -1,0 +1,106 @@
+name: Build Windows Release
+
+# 推送 v* 标签（如 v1.4）自动构建并发布 Release；也可在 Actions 页手动触发测试
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build win64
+    runs-on: windows-latest
+    permissions:
+      contents: write   # 允许创建 Release 并上传产物
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install nuitka==4.4.4
+
+      # GitHub runner 的 Defender 会把 Nuitka 编译的 exe 当恶意软件实时隔离
+      # （症状：Build 步骤 exit 0 但产物几秒后消失）——先排除再编译
+      - name: Exclude workspace from Defender
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
+          Write-Host "Defender 实时保护已关 + workspace 已加排除"
+
+      # 与本机验证过的命令一致：标准 standalone（非 onefile，避免 zstd 压缩内存问题）
+      # --mingw64 + --assume-yes-for-downloads：CI 无交互 stdin，Nuitka 询问下载
+      # winlibs gcc 时读到 EOF 直接 FATAL，必须自动确认
+      # pwsh 里外部命令失败不会自动让 step 失败，必须显式检查 $LASTEXITCODE
+      - name: Build TimeFilm.dist (Nuitka)
+        shell: pwsh
+        run: |
+          python -m nuitka --standalone --enable-plugin=tk-inter `
+            --windows-console-mode=disable --lto=no --mingw64 `
+            --windows-icon-from-ico=icon.ico --include-data-files=icon.ico=icon.ico `
+            --assume-yes-for-downloads --output-filename=TimeFilm.exe `
+            --output-dir=build TimeFilm.py
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Nuitka 编译失败，退出码 $LASTEXITCODE"
+            throw "Nuitka 编译失败: 退出码 $LASTEXITCODE"
+          }
+          Write-Host "Nuitka 编译成功"
+
+      - name: Verify output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path build\TimeFilm.dist\TimeFilm.exe)) {
+            Write-Host "::error::TimeFilm.exe 未生成！查找所有 exe："
+            Get-ChildItem -Path . -Recurse -Filter *.exe -ErrorAction SilentlyContinue |
+              ForEach-Object { Write-Host "::error::找到: $($_.FullName)" }
+            exit 1
+          }
+          if (-not (Test-Path build\TimeFilm.dist\icon.ico)) {
+            throw "icon.ico 未随包生成"
+          }
+          Write-Host "exe 大小: $([math]::Round((Get-Item build\TimeFilm.dist\TimeFilm.exe).Length/1MB,1)) MB"
+
+      - name: Package
+        shell: pwsh
+        run: |
+          try {
+            $ErrorActionPreference = 'Stop'
+            $tag = "${{ github.ref_name }}"
+            # 打标签时取 vX 后的数字作版本；手动触发（分支名）时用 dev
+            if ($tag -match '^v') { $ver = $tag -replace '^v','' } else { $ver = 'dev' }
+            $name = "TimeFilm-$ver-win64"
+            Write-Host "包名: $name"
+
+            # 打包内容 = dist 文件夹全部 + README，解压即可用
+            New-Item -ItemType Directory -Path "stage\TimeFilm" -Force | Out-Null
+            Copy-Item "build\TimeFilm.dist\*" "stage\TimeFilm\" -Recurse -Force
+            Copy-Item "README.md" "stage\TimeFilm\"
+            Compress-Archive -Path "stage\TimeFilm" -DestinationPath "$name.zip" -Force
+            Get-Item "$name.zip" | ForEach-Object {
+              Write-Host "产物: $($_.Name) $([math]::Round($_.Length/1MB,1)) MB"
+            }
+          } catch {
+            Write-Host "::error::Package 失败: $($_.Exception.Message)"
+            Get-ChildItem -Force | Select-Object -ExpandProperty Name |
+              ForEach-Object { Write-Host "::error::工作目录含: $_" }
+            exit 1
+          }
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TimeFilm-win64
+          path: TimeFilm-*-win64.zip
+
+      - name: Publish to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: TimeFilm-*-win64.zip
